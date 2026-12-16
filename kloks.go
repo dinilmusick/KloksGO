@@ -1,47 +1,63 @@
 package kloksgo
 
-import (
-	"sort"
+import "strings"
 
-	krnlgo "github.com/dinilmusick/KrnlGO"
-)
-
-// Capability describes a reusable backend capability.
-type Capability struct {
-	Name        string
-	Description string
-	Handler     krnlgo.Handler
+type AikoRuntime struct {
+	functions map[string]func(int) int
+	nodes     map[string]func(map[string]any) map[string]any
+	edges     map[string][]string
+	routes    map[string]func(map[string]any) map[string]any
 }
 
-// CapabilityRegistry registers reusable capabilities into KrnlGO.
-type CapabilityRegistry struct {
-	Kernel       *krnlgo.KernelRegistry
-	capabilities map[string]Capability
-}
-
-// NewCapabilityRegistry creates a CapabilityRegistry backed by KrnlGO.
-func NewCapabilityRegistry(kernel *krnlgo.KernelRegistry) *CapabilityRegistry {
-	if kernel == nil {
-		kernel = krnlgo.NewKernelRegistry()
-	}
-	return &CapabilityRegistry{
-		Kernel:       kernel,
-		capabilities: make(map[string]Capability),
+func NewAikoRuntime() *AikoRuntime {
+	return &AikoRuntime{
+		functions: map[string]func(int) int{},
+		nodes:     map[string]func(map[string]any) map[string]any{},
+		edges:     map[string][]string{},
+		routes:    map[string]func(map[string]any) map[string]any{},
 	}
 }
 
-// Register adds a capability and exposes it through the kernel.
-func (r *CapabilityRegistry) Register(cap Capability) {
-	r.capabilities[cap.Name] = cap
-	r.Kernel.Register(cap.Name, cap.Handler)
+func (a *AikoRuntime) RegisterFunction(name string, fn func(int) int) { a.functions[name] = fn }
+func (a *AikoRuntime) ExecutePipeline(steps []string, val int) []int {
+	out := make([]int, 0, len(steps))
+	cur := val
+	for _, s := range steps {
+		cur = a.functions[s](cur)
+		out = append(out, cur)
+	}
+	return out
 }
 
-// Names returns all registered capability names.
-func (r *CapabilityRegistry) Names() []string {
-	names := make([]string, 0, len(r.capabilities))
-	for name := range r.capabilities {
-		names = append(names, name)
+func (a *AikoRuntime) AddNode(id string, fn func(map[string]any) map[string]any) { a.nodes[id] = fn }
+func (a *AikoRuntime) AddEdge(src, dst string)                                   { a.edges[src] = append(a.edges[src], dst) }
+func (a *AikoRuntime) RunGraph(start string, state map[string]any) (map[string]any, []string) {
+	ctx := map[string]any{}
+	for k, v := range state {
+		ctx[k] = v
 	}
-	sort.Strings(names)
-	return names
+	visited := []string{}
+	cur := start
+	for cur != "" {
+		visited = append(visited, cur)
+		if fn, ok := a.nodes[cur]; ok {
+			for k, v := range fn(ctx) {
+				ctx[k] = v
+			}
+		}
+		if len(a.edges[cur]) > 0 {
+			cur = a.edges[cur][0]
+		} else {
+			cur = ""
+		}
+	}
+	return ctx, visited
+}
+
+func (a *AikoRuntime) ResolveIntent(u string) string {
+	parts := strings.Fields(strings.ToLower(strings.TrimSpace(u)))
+	if len(parts) == 0 {
+		return "none"
+	}
+	return parts[0]
 }
